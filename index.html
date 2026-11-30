@@ -151,6 +151,26 @@
   #loadPanel.error #loadRetry { display:block; }
   html.filter-on #loadFill { background:#d50000; }
 
+  /* ---- FDT group info (top-left, under the search box) ---- */
+  #fdtInfo {
+    position:absolute; top:calc(64px + env(safe-area-inset-top, 0px) + 10px); left:10px;
+    z-index:960; display:none; box-sizing:border-box;
+    max-width:min(270px, calc(100vw - 80px));
+    background:rgba(255,255,255,.95); color:#222; border-radius:10px;
+    padding:8px 12px; font-size:13px; line-height:1.5;
+    box-shadow:0 3px 14px rgba(0,0,0,.35);
+  }
+  #fdtInfo.show { display:block; }
+  #fdtInfo, #fdtInfo * { -webkit-user-select:text; user-select:text; }
+  .fi-row { display:flex; justify-content:space-between; gap:12px; white-space:nowrap; }
+  .fi-row b { font-variant-numeric:tabular-nums; }
+  .fi-miss-head { margin-top:2px; }
+  #fiMissing {
+    max-height:30vh; overflow-y:auto; margin-top:2px; padding-left:8px;
+    border-left:3px solid #d50000; color:#c00; font-weight:600; white-space:nowrap;
+  }
+  #fiMissing.none { border-left-color:#00a000; color:#007a00; }
+
   #toast {
     position:fixed; left:50%; bottom:calc(56px + env(safe-area-inset-bottom, 0px));
     transform:translateX(-50%); z-index:2000; display:none; max-width:80%;
@@ -208,6 +228,12 @@
 </div>
 <div id="map"></div>
 <div id="filterFrame"></div>
+<div id="fdtInfo" aria-live="polite">
+  <div class="fi-row"><span>No. of points</span><b id="fiCount"></b></div>
+  <div class="fi-row"><span>Last FAT</span><b id="fiLast"></b></div>
+  <div class="fi-row fi-miss-head"><span>Missing FAT</span><b id="fiMissCount"></b></div>
+  <div id="fiMissing"></div>
+</div>
 <div id="bottomBtns">
   <button id="usageBtn" title="Color points by Installed ONTs">Usage</button>
   <button id="filterBtn" title="Show only FATs with 0 installed ONTs">Filter 0 User</button>
@@ -1406,7 +1432,39 @@ function refreshGroupSource() {
   if (src) src.setData(toFeatureCollection(groupVisiblePoints()));
 }
 
+// ---- FDT info panel: No. of points / Last FAT / Missing FAT ----
+const fdtInfo = document.getElementById('fdtInfo');
+const FAT_NUM_RE = /^(.*-FAT)(\d+)$/i;
+
+function showGroupInfo(pts) {
+  // pts = every FAT of this FDT that has valid coordinates (= drawn on the map)
+  const names = [...new Set(pts.map(p => p.n))].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  const last = names[names.length - 1];
+  const missing = [];
+  const lm = FAT_NUM_RE.exec(last);
+  if (lm) {
+    const have = new Set();
+    for (const n of names) { const m = FAT_NUM_RE.exec(n); if (m) have.add(Number(m[2])); }
+    const lastNum = Number(lm[2]), width = lm[2].length;
+    for (let i = 1; i < lastNum; i++) {
+      if (!have.has(i)) missing.push(lm[1] + String(i).padStart(width, '0'));
+    }
+  }
+  document.getElementById('fiCount').textContent = names.length.toLocaleString('en-US');
+  document.getElementById('fiLast').textContent = last;
+  document.getElementById('fiMissCount').textContent = missing.length ? missing.length : '';
+  const list = document.getElementById('fiMissing');
+  list.classList.toggle('none', !missing.length);
+  list.textContent = '';
+  if (!missing.length) list.textContent = 'None';
+  else missing.forEach(n => { const d = document.createElement('div'); d.textContent = n; list.appendChild(d); });
+  list.scrollTop = 0;
+  fdtInfo.classList.add('show');
+}
+function hideGroupInfo() { fdtInfo.classList.remove('show'); }
+
 function clearGroup() {
+  hideGroupInfo();
   if (!groupPrefix) return;
   groupPrefix = null;
   groupPts = [];
@@ -1430,7 +1488,16 @@ function zoomToPoints(pts) {
     const sb = suggBox.getBoundingClientRect().bottom - c.getBoundingClientRect().top;
     if (sb > 0) top = Math.max(top, sb + 30);
   }
-  const pad = { top: top, bottom: 60, left: 40, right: 70 };
+  let left = 40;
+  // Keep the points clear of the FDT info panel (top-left): beside it if the
+  // screen is wide enough, otherwise below it.
+  if (fdtInfo.classList.contains('show')) {
+    const ir = fdtInfo.getBoundingClientRect(), cr = c.getBoundingClientRect();
+    const besideLeft = ir.right - cr.left + 20;
+    if (wpx - besideLeft - 70 >= 160) left = Math.max(left, besideLeft);
+    else top = Math.max(top, ir.bottom - cr.top + 20);
+  }
+  const pad = { top: top, bottom: 60, left: left, right: 70 };
   if (pad.top + pad.bottom > h - 60) { pad.top = Math.max(10, (h - 60) * 0.6); pad.bottom = Math.max(10, (h - 60) * 0.4); }
   if (pad.left + pad.right > wpx - 60) { pad.left = pad.right = Math.max(10, (wpx - 60) / 2); }
   markCameraBusy(500);
@@ -1446,6 +1513,7 @@ function applyGroup(prefix) {
   refreshGroupSource();
   applyLayerVisibility();
   closePopup();
+  showGroupInfo(pts);
   const vis = groupVisiblePoints();
   if (!vis.length) showToast('No FATs with 0 installed ONTs in ' + prefix);
   zoomToPoints(vis.length ? vis : pts);
